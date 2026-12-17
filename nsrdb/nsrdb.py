@@ -79,6 +79,9 @@ class NSRDB:
             'wind_speed',
             'wind_direction_10m',
             'wind_speed_10m',
+            'total_precipitation',
+            'snowfall',
+            'bias_corrected_total_precipitation',
         ),
     }
 

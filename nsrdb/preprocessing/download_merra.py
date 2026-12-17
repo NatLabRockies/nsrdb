@@ -4,18 +4,15 @@ import argparse
 import calendar
 import datetime as dt
 import os
+import tempfile
 
-import requests
-from bs4 import BeautifulSoup
-
-cmd_pattern = 'wget --load-cookies ~/.urs_cookies --save-cookies '
-cmd_pattern += '~/.urs_cookies --auth-no-challenge=on --keep-session-cookies '
-cmd_pattern += '--content-disposition -O "{outfile}" "{line}"'
+import earthaccess
+import xarray as xr
 
 
 def get_var_list(source):
     """Get list of variables for given source. Source can be either rad, slv,
-    or aer"""
+    aer, or flx"""
 
     if source.lower() == 'rad':
         VARIABLES = [
@@ -45,53 +42,16 @@ def get_var_list(source):
     elif source.lower() == 'aer':
         VARIABLES = ['TOTANGSTR', 'TOTEXTTAU', 'TOTSCATAU']
 
+    elif source.lower() == 'flx':
+        VARIABLES = ['PRECTOT', 'PRECTOTCORR', 'PRECSNO']
+
     else:
         msg = (
             f'Unrecognized merra source type: {source}. '
-            'This must be either "rad", "slv", or "aer"'
+            'This must be either "rad", "slv", "aer", or "flx"'
         )
         raise ValueError(msg)
-    VARIABLES = '%2C'.join(VARIABLES)
     return VARIABLES
-
-
-def get_url_pattern(source):
-    """Get url pattern for given source. Source can be either rad, slv, or
-    aer"""
-    url_pattern = (
-        'https://goldsmr4.gesdisc.eosdis.nasa.gov/daac-bin/OTF/'
-        'HTTP_services.cgi?FILENAME=%2Fdata%2FMERRA2%2F'
-        + 'M2T1NX'
-        + source.upper()
-        + '.5.12.4'
-        '%2F{year}%2F{month}%2F{merra_prefix}'
-        + '.tavg1_2d_'
-        + source.lower()
-        + '_Nx.'
-        '{year}{month}{day}.nc4&FORMAT=bmM0Lw&SERVICE=L34RS_MERRA2'
-        '&SHORTNAME=M2T1NXSLV&VERSION=1.02&VARIABLES='
-        + get_var_list(source)
-        + '&LABEL={merra_prefix}.tavg1_2d_'
-        + source.lower()
-        + '_Nx.{year}{month}{day}.SUB.nc'
-        '&BBOX=-90%2C-180%2C90%2C180&DATASET_VERSION=5.12.4'
-    )
-    return url_pattern
-
-
-def get_merra_file_list(year, month, source, ext='nc4'):
-    """Get the list of merra files available"""
-    url = (
-        'https://goldsmr4.gesdisc.eosdis.nasa.gov/data/MERRA2/'
-        f'M2T1NX{source.upper()}.5.12.4/{year}/{month}/'
-    )
-    page = requests.get(url).text
-    soup = BeautifulSoup(page, 'html.parser')
-    return [
-        url + '/' + node.get('href')
-        for node in soup.find_all('a')
-        if node.get('href').endswith(ext)
-    ]
 
 
 def get_date(year, day):
@@ -102,32 +62,30 @@ def get_date(year, day):
 
 
 def download_merra(date, source):
-    """Download merra file for the given date string"""
-    year = date[:4]
-    month = date[4:6]
-    day = date[6:8]
-
-    files = get_merra_file_list(year=year, month=month, source=source)
-    merra_prefix = files[0]
-    merra_prefix = merra_prefix.split('/')[-1].split('.')[0]
-
-    url_pattern = get_url_pattern(source=source)
-    line = url_pattern.format(
-        year=year, month=month, day=day, merra_prefix=merra_prefix
+    """Download merra file for the given date string (YYYYMMDD) and subset it
+    to the variables for the given source"""
+    day = f'{date[:4]}-{date[4:6]}-{date[6:8]}'
+    results = earthaccess.search_data(
+        short_name=f'M2T1NX{source.upper()}',
+        version='5.12.4',
+        temporal=(f'{day}T00:00:00', f'{day}T23:59:59'),
     )
-    out_dir = f'/projects/pxs/ancillary/merra/tavg1_2d_{source.lower()}_Nx/'
+    if not results:
+        print(f'No granule found for {source} on {date}')
+        return
 
-    if 'LABEL=' in line:
-        outfile = line.split('LABEL=')
-        outfile = outfile[1].split('&')[0]
-        line = line.strip('\n')
-        outfile = f'{out_dir}/{outfile}'
-        if not os.path.exists(outfile):
-            print('Downloading {outfile}.')
-            new_cmd = cmd_pattern.format(line=line, outfile=outfile)
-            os.system(new_cmd)
-        else:
-            print(f'{outfile} already exists')
+    out_dir = f'/projects/pxs/ancillary/merra/tavg1_2d_{source.lower()}_Nx/'
+    name = os.path.basename(results[0].data_links()[0])
+    outfile = os.path.join(out_dir, name.replace('.nc4', '.SUB.nc'))
+    if os.path.exists(outfile):
+        print(f'{outfile} already exists')
+        return
+
+    print(f'Downloading {outfile}.')
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (path,) = earthaccess.download(results[:1], tmp_dir)
+        with xr.open_dataset(path) as ds:
+            ds[get_var_list(source)].to_netcdf(outfile)
 
 
 if __name__ == '__main__':
@@ -144,6 +102,9 @@ if __name__ == '__main__':
         help='Source type to download. This is either "rad", "slv", or "aer"',
     )
     args = parser.parse_args()
+
+    # Uses ~/.netrc or EARTHDATA_USERNAME/EARTHDATA_PASSWORD, else prompts
+    earthaccess.login()
 
     days = range(1, 367) if calendar.isleap(args.year) else range(1, 366)
 

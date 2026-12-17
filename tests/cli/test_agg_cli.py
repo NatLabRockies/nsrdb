@@ -37,6 +37,9 @@ IGNORE_DSETS = [
     'wind_direction_10m',
     'wind_speed_10m',
     'cld_reff_dcomp',
+    'total_precipitation',
+    'snowfall',
+    'bias_corrected_total_precipitation'
 ]
 
 
