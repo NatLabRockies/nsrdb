@@ -85,9 +85,6 @@ def test_asym(var='asymmetry'):
         'total_precipitable_water',
         'wind_speed',
         'wind_speed_10m',
-        'total_precipitation',
-        'snowfall',
-        'bias_corrected_total_precipitation',
         'wind_direction',
         'wind_direction_10m',
         'specific_humidity',
@@ -183,6 +180,26 @@ def test_ancillary_single(var):
     assert np.allclose(
         [np.mean(data_end)], [np.mean(baseline_end)], atol=1.0, rtol=0.05
     )
+
+
+@pytest.mark.parametrize(
+    'var',
+    ('total_precipitation', 'snowfall', 'bias_corrected_total_precipitation'),
+)
+def test_precip_units(var):
+    """Test kg m-2 s-1 to mm hr-1 conversion and uint16 scaling of precip."""
+    date = datetime.date(year=2017, month=1, day=1)
+    var_meta = pd.read_csv(DEFAULT_VAR_META)
+    data = np.array([[0, 1e-5, 1e-3, 1.0]], dtype=np.float32)
+
+    data = DataModel.convert_units(var, data)
+    assert np.allclose(data, [[0, 0.036, 3.6, 3600]])
+
+    var_obj = VarFactory.get_base_handler(var, var_meta=var_meta, date=date)
+    out = var_obj.scale_data(data)
+    assert out.dtype == np.uint16
+    # last value is clipped at the 655 mm/hr physical max
+    assert np.array_equal(out, [[0, 4, 360, 65500]])
 
 
 def test_parallel(

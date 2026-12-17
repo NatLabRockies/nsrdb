@@ -701,6 +701,14 @@ class DataModel:
             # Convert precip from kg/m2 to cm
             data *= 0.1
 
+        elif var in (
+            'total_precipitation',
+            'snowfall',
+            'bias_corrected_total_precipitation',
+        ):
+            # Convert kg m-2 s-1 to mm hr-1
+            data *= 3600
+
         return data
 
     @classmethod

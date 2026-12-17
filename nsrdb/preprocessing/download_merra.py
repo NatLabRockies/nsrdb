@@ -5,9 +5,13 @@ import calendar
 import datetime as dt
 import os
 import tempfile
+import time
 
 import earthaccess
 import xarray as xr
+
+MAX_ATTEMPTS = 5
+RETRY_WAIT = 30
 
 
 def get_var_list(source):
@@ -82,8 +86,18 @@ def download_merra(date, source):
         return
 
     print(f'Downloading {outfile}.')
+    os.makedirs(out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp_dir:
-        (path,) = earthaccess.download(results[:1], tmp_dir)
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                (path,) = earthaccess.download(results[:1], tmp_dir)
+                break
+            except earthaccess.exceptions.DownloadFailure as e:
+                if attempt == MAX_ATTEMPTS:
+                    print(f'Giving up on {date} after {attempt} tries: {e}')
+                    return
+                print(f'Attempt {attempt} failed for {date}: {e}')
+                time.sleep(RETRY_WAIT * attempt)
         with xr.open_dataset(path) as ds:
             ds[get_var_list(source)].to_netcdf(outfile)
 
@@ -99,7 +113,8 @@ if __name__ == '__main__':
         '--source',
         type=str,
         required=True,
-        help='Source type to download. This is either "rad", "slv", or "aer"',
+        help="""Source type to download. This is either "rad", "slv", "aer",
+        or "flx".""",
     )
     args = parser.parse_args()
 
